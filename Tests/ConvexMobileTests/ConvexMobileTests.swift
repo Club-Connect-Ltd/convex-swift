@@ -356,6 +356,33 @@ final class ConvexMobileTests: XCTestCase {
     XCTAssertNil(fakeFfiClient.authProvider)
   }
 
+  func testRetiredAuthBridgeDoesNotOwnNativeClient() async throws {
+    let released = expectation(description: "Native client released while Rust still holds the retired bridge")
+    class ObservedNativeClient: FakeMobileConvexClient {
+      var didRelease: (() -> Void)?
+      deinit { didRelease?() }
+    }
+
+    let retiredBridge: any AuthTokenProvider
+    weak var nativeObserver: FakeMobileConvexClient?
+    do {
+      let native = ObservedNativeClient()
+      native.didRelease = { released.fulfill() }
+      nativeObserver = native
+      let client = ConvexMobile.ConvexClientWithAuth(ffiClient: native, authProvider: FakeAuthProvider())
+      _ = try await client.loginFromCache().get()
+      retiredBridge = try XCTUnwrap(native.authProvider)
+      await client.logout()
+      XCTAssertNil(native.authProvider)
+    }
+
+    // The native worker can still own a retired callback after logout has returned.
+    // Its eventual destruction must not be the event that frees the native client.
+    defer { withExtendedLifetime(retiredBridge) {} }
+    await fulfillment(of: [released], timeout: 2)
+    XCTAssertNil(nativeObserver)
+  }
+
   func testLoginUpdatesAuthState() async throws {
     let expectation = self.expectation(description: "authState")
     var credentials: String?

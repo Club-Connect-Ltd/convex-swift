@@ -449,11 +449,11 @@ public class ConvexClientWithAuth<T>: ConvexClient {
   /// This handler is passed to the auth provider during login and should be called
   /// whenever a fresh token is available or when the session becomes invalid.
   private func onIdTokenHandler() -> @Sendable (String?) -> Void {
-    // `authSession` is captured weakly: the bridge holds this handler (via `getValidToken`) and is in
-    // turn held by the session's operation loop, so a strong capture would keep the session, its loop
-    // and the bridge alive forever.
-    { [ffiClient, weak authSession] token in
-      authSession?.pushToken(token, on: ffiClient)
+    // Rust can keep a retired bridge after logout. Its handler must not own the
+    // native client, whose last release would then drop the runtime on a worker.
+    { [weak self] token in
+      guard let self else { return }
+      authSession.pushToken(token, on: ffiClient)
     }
   }
 
